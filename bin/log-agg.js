@@ -43,6 +43,16 @@ async function main() {
         await aggregator.exportLogs(exportOptions);
         break;
 
+      case 'alert':
+        if (!args[1] || !args[1].startsWith('--pattern')) {
+          console.error('Usage: logpilot alert --pattern <text> [--source <source>] [--sound] [--script <path>]');
+          console.error('Example: logpilot alert --pattern "ERROR" --source docker:myapp --sound');
+          process.exit(1);
+        }
+        const alertOptions = parseAlertOptions(args);
+        await aggregator.alert(alertOptions);
+        break;
+
       case 'list':
       case 'ls':
         await aggregator.listSources();
@@ -135,6 +145,27 @@ function parseExportOptions(args) {
   return options;
 }
 
+function parseAlertOptions(args) {
+  const options = { sources: [], sound: true, script: null, pattern: null };
+  for (let i = 1; i < args.length; i++) {
+    if (args[i] === '--pattern' && args[i + 1]) {
+      options.pattern = args[i + 1];
+      i++;
+    } else if (args[i] === '--source' && args[i + 1]) {
+      options.sources.push(args[i + 1]);
+      i++;
+    } else if (args[i] === '--sound') {
+      options.sound = true;
+    } else if (args[i] === '--no-sound') {
+      options.sound = false;
+    } else if (args[i] === '--script' && args[i + 1]) {
+      options.script = args[i + 1];
+      i++;
+    }
+  }
+  return options;
+}
+
 function showHelp() {
   console.log(`
 ${colors.cyan}╔════════════════════════════════════════════════════════════╗${colors.reset}
@@ -148,6 +179,7 @@ ${colors.bold}命令:${colors.reset}
   ${colors.green}search <pattern>${colors.reset}   全文搜索所有来源
   ${colors.green}aggregate${colors.reset}          同时查看多个来源的日志
   ${colors.green}filter${colors.reset}             按级别过滤日志
+  ${colors.green}alert${colors.reset}              关键词实时告警
   ${colors.export}export${colors.reset}             导出日志
   ${colors.green}list, ls${colors.reset}           列出可用日志源
   ${colors.green}help${colors.reset}               显示帮助信息
@@ -172,6 +204,12 @@ ${colors.bold}示例:${colors.reset}
   ${colors.dim}# 按级别过滤${colors.reset}
   log-agg filter --level error --source docker:myapp
 
+  ${colors.dim}# 关键词告警 (带声音)${colors.reset}
+  log-agg alert --pattern "ERROR" --source docker:myapp --sound
+
+  ${colors.dim}# 关键词告警 (自定义脚本)${colors.reset}
+  log-agg alert --pattern "CRITICAL" --source k8s:pod-1 --script ./alert-handler.sh
+
   ${colors.dim}# 导出为 CSV${colors.reset}
   log-agg export --format csv --output logs.csv --source docker:myapp
 
@@ -183,6 +221,10 @@ ${colors.bold}选项:${colors.reset}
   --level <level>      过滤级别: error, warn, info, debug
   --format <format>    导出格式: json, csv
   --output <file>      导出文件路径
+  --pattern <text>     告警关键词 (alert 命令必需)
+  --sound              匹配时播放声音 (默认开启)
+  --no-sound           禁用声音
+  --script <path>      匹配时执行的脚本
 `);
 }
 

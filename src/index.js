@@ -501,6 +501,123 @@ class LogAggregator extends events.EventEmitter {
     }
   }
 
+  async alert(options = {}) {
+    const { pattern, sources = [], count = 1, sound = true, script = null } = options;
+    
+    if (!pattern) {
+      console.error(`${colors.red}Error: --pattern is required for alert${colors.reset}`);
+      return;
+    }
+
+    if (sources.length === 0) {
+      console.log(`${colors.yellow}No sources specified. Use --source to specify log sources.${colors.reset}`);
+      return;
+    }
+
+    console.log(`${colors.red}╔════════════════════════════════════════════════════════════╗${colors.reset}`);
+    console.log(`${colors.red}║${colors.reset}         ${colors.bold}${colors.red}ALERT MODE: Monitoring for "${pattern}"${colors.reset}                    ${colors.red}║${colors.reset}`);
+    console.log(`${colors.red}╚════════════════════════════════════════════════════════════╝${colors.reset}`);
+    console.log(`${colors.cyan}→ Watching ${sources.length} source(s) for matches...${colors.reset}`);
+    console.log(`${colors.dim}(Press Ctrl+C to stop)${colors.reset}\n`);
+
+    const children = [];
+    const matches = [];
+    let matchCount = 0;
+
+    for (const sourceStr of sources) {
+      const source = this.parseSource(sourceStr);
+      let child;
+
+      try {
+        switch (source.type) {
+          case 'file':
+            child = this.tailFile(source.identifier);
+            break;
+          case 'docker':
+            child = this.tailDocker(source.identifier);
+            break;
+          case 'k8s':
+            child = this.tailK8s(source.identifier);
+            break;
+          case 'journald':
+            child = this.tailJournald(source.identifier);
+            break;
+        }
+
+        const regex = new RegExp(this.escapeRegex(pattern), 'i');
+
+        child.stdout.on('data', (data) => {
+          const lines = data.toString().split('\n').filter(l => l.trim());
+          lines.forEach(line => {
+            if (regex.test(line)) {
+              matchCount++;
+              const entry = this.formatLogEntry(line, source);
+              matches.push(entry);
+              
+              // Alert output
+              console.log(`${colors.red}${colors.bold}🚨 ALERT!${colors.reset} Match #${matchCount}`);
+              console.log(`${colors.gray}[${entry.timestamp}]${colors.reset} ${colors.cyan}[${entry.source}]${colors.reset} ${colors.red}[${entry.level.toUpperCase()}]${colors.reset}`);
+              console.log(`${colors.yellow}${this.highlightPattern(line, pattern)}${colors.reset}`);
+              console.log();
+
+              // Play sound if enabled
+              if (sound) {
+                this.playAlertSound();
+              }
+
+              // Execute custom script if provided
+              if (script) {
+                this.runAlertScript(script, entry);
+              }
+            }
+          });
+        });
+
+        child.stderr.on('data', (data) => {
+          // Suppress stderr during alert mode to reduce noise
+        });
+
+        children.push(child);
+
+      } catch (error) {
+        console.error(`${colors.red}Failed to start ${sourceStr}: ${error.message}${colors.reset}`);
+      }
+    }
+
+    if (children.length === 0) {
+      console.log(`${colors.red}No sources could be started. Exiting.${colors.reset}`);
+      return;
+    }
+
+    console.log(`${colors.green}Monitoring active... waiting for matches${colors.reset}\n`);
+
+    await new Promise((resolve) => {
+      process.on('SIGINT', () => {
+        console.log(`\n${colors.yellow}Alert mode stopped. Total matches: ${matchCount}${colors.reset}`);
+        children.forEach(child => child.kill());
+        resolve();
+      });
+    });
+  }
+
+  playAlertSound() {
+    // Terminal bell character
+    process.stdout.write('\x07');
+  }
+
+  runAlertScript(scriptPath, entry) {
+    try {
+      const { spawn } = require('child_process');
+      const child = spawn(scriptPath, [entry.message, entry.source, entry.level], {
+        shell: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+    } catch (error) {
+      console.error(`${colors.red}Failed to run alert script: ${error.message}${colors.reset}`);
+    }
+  }
+
   async listSources() {
     console.log(`${colors.cyan}╔════════════════════════════════════════════════════════════╗${colors.reset}`);
     console.log(`${colors.cyan}║${colors.reset}           ${colors.bold}可用日志源检测${colors.reset}                              ${colors.cyan}║${colors.reset}`);
